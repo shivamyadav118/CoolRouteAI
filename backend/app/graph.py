@@ -1,9 +1,4 @@
-"""Walking graph with per-edge heat-relevant attributes.
-
-The default graph is a synthetic but realistic-looking street grid around a centre point, so the
-app runs with no data downloads. `load_osm_graph` shows how to swap in real OpenStreetMap data;
-building heights, canopy and surface temperature must then come from real datasets (see README).
-"""
+"""Walking graph with per-edge heat-relevant attributes."""
 from __future__ import annotations
 
 import math
@@ -18,22 +13,22 @@ class Edge:
     id: int
     a: int
     b: int
-    length: float          # metres
-    bearing: float         # degrees clockwise from north, a -> b
-    width: float           # street width, metres
-    bldg_left: float       # building height on left of a->b, metres (0 = open)
-    bldg_right: float      # building height on right of a->b, metres
-    canopy: float          # 0..1 tree canopy fraction over the edge
-    lst: float             # 0..1 normalised land-surface temperature
+    length: float
+    bearing: float
+    width: float
+    bldg_left: float
+    bldg_right: float
+    canopy: float
+    lst: float
     name: str = ""
 
 
 @dataclass
 class Graph:
     center: tuple[float, float]
-    coords: dict[int, tuple[float, float]] = field(default_factory=dict)  # node -> (lat, lon)
+    coords: dict[int, tuple[float, float]] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
-    adj: dict[int, list[tuple[int, int]]] = field(default_factory=dict)   # node -> [(nbr, edge_id)]
+    adj: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
 
     def add_edge(self, e: Edge) -> None:
         self.edges.append(e)
@@ -71,14 +66,12 @@ def bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def build_demo_graph(center=(28.6315, 77.2167), n=16, spacing=85.0, seed=7) -> Graph:
-    """An n x n street grid with parks (shady), a hot plaza, tall-building corridors and a wide road."""
     rng = random.Random(seed)
     g = Graph(center=center)
     m_per_deg_lon = M_PER_DEG_LAT * math.cos(math.radians(center[0]))
     half = (n - 1) / 2
 
-    def node_id(i: int, j: int) -> int:
-        return i * n + j
+    def node_id(i, j): return i * n + j
 
     for i in range(n):
         for j in range(n):
@@ -86,13 +79,12 @@ def build_demo_graph(center=(28.6315, 77.2167), n=16, spacing=85.0, seed=7) -> G
             lon = center[1] + (j - half) * spacing / m_per_deg_lon
             g.coords[node_id(i, j)] = (lat, lon)
 
-    park = (n * 0.15, n * 0.15, n * 0.42, n * 0.45)       # i0, j0, i1, j1 : leafy park, bottom-left
-    plaza = (n * 0.55, n * 0.55, n * 0.85, n * 0.85)      # hot paved plaza, top-right
-    towers_rows = {int(n * 0.5)}                           # a canyon of tall buildings
-    wide_road_col = int(n * 0.3)                           # a wide, sun-baked avenue
+    park        = (n * 0.15, n * 0.15, n * 0.42, n * 0.45)
+    plaza       = (n * 0.55, n * 0.55, n * 0.85, n * 0.85)
+    towers_rows = {int(n * 0.5)}
+    wide_road_col = int(n * 0.3)
 
-    def zone(i: float, j: float, box) -> bool:
-        return box[0] <= i <= box[2] and box[1] <= j <= box[3]
+    def zone(i, j, box): return box[0] <= i <= box[2] and box[1] <= j <= box[3]
 
     eid = 0
     for i in range(n):
@@ -101,7 +93,6 @@ def build_demo_graph(center=(28.6315, 77.2167), n=16, spacing=85.0, seed=7) -> G
                 ni, nj = i + di, j + dj
                 if ni >= n or nj >= n:
                     continue
-                # drop a few edges so the grid is not perfectly regular (never break the border ring)
                 interior = 0 < i < n - 1 and 0 < j < n - 1
                 if interior and rng.random() < 0.06:
                     continue
@@ -109,29 +100,23 @@ def build_demo_graph(center=(28.6315, 77.2167), n=16, spacing=85.0, seed=7) -> G
                 (la, lo), (lb, lob) = g.coords[a], g.coords[b]
                 mi, mj = i + di / 2, j + dj / 2
 
-                width = rng.choice([8, 10, 12, 14])
-                bl = rng.choice([0, 0, 6, 9, 12])
-                br = rng.choice([0, 0, 6, 9, 12])
+                width  = rng.choice([8, 10, 12, 14])
+                bl     = rng.choice([0, 0, 6, 9, 12])
+                br     = rng.choice([0, 0, 6, 9, 12])
                 canopy = max(0.0, min(0.35, rng.gauss(0.12, 0.08)))
-                lst = max(0.0, min(1.0, rng.gauss(0.5, 0.1)))
-                name = f"Street {i}-{j}" + ("E" if dj else "N")
+                lst    = max(0.0, min(1.0,  rng.gauss(0.5,  0.1)))
+                name   = f"Street {i}-{j}" + ("E" if dj else "N")
 
                 if zone(mi, mj, park):
-                    canopy = min(0.95, rng.gauss(0.75, 0.1))
-                    bl = br = 0
-                    lst = max(0.0, rng.gauss(0.2, 0.06))
-                    name = "Park path"
+                    canopy = min(0.95, rng.gauss(0.75, 0.1)); bl = br = 0
+                    lst = max(0.0, rng.gauss(0.2, 0.06)); name = "Park path"
                 if zone(mi, mj, plaza):
-                    canopy = max(0.0, rng.gauss(0.03, 0.02))
-                    bl = br = 0
-                    width = 25
-                    lst = min(1.0, rng.gauss(0.9, 0.05))
-                    name = "Paved plaza"
+                    canopy = max(0.0, rng.gauss(0.03, 0.02)); bl = br = 0
+                    width = 25; lst = min(1.0, rng.gauss(0.9, 0.05)); name = "Paved plaza"
                 if di == 0 and i in towers_rows:
                     bl, br, width, name = 40, 40, 14, "Tower canyon"
                 if di == 1 and j == wide_road_col:
-                    bl = br = 0
-                    width, canopy, lst, name = 30, 0.02, 0.95, "Wide avenue"
+                    bl = br = 0; width, canopy, lst, name = 30, 0.02, 0.95, "Wide avenue"
 
                 g.add_edge(Edge(
                     id=eid, a=a, b=b, length=haversine(la, lo, lb, lob),
@@ -144,15 +129,10 @@ def build_demo_graph(center=(28.6315, 77.2167), n=16, spacing=85.0, seed=7) -> G
 
 
 def load_osm_graph(place_bbox: tuple[float, float, float, float]) -> Graph:
-    """Optional: build the graph from OpenStreetMap with osmnx (pip install osmnx).
-
-    Edges get default building/canopy/LST values here; replace them with real layers
-    (building heights from OSM/Overture, canopy from imagery, LST from Landsat).
-    """
     try:
-        import osmnx as ox  # type: ignore
-    except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Install osmnx to load OpenStreetMap data: pip install osmnx") from exc
+        import osmnx as ox
+    except ImportError as exc:
+        raise RuntimeError("Install osmnx: pip install osmnx") from exc
     north, east, south, west = place_bbox[2], place_bbox[3], place_bbox[0], place_bbox[1]
     G = ox.graph_from_bbox((west, south, east, north), network_type="walk")
     center = ((south + north) / 2, (west + east) / 2)

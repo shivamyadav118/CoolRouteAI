@@ -1,4 +1,4 @@
-"""Heat-aware routing: Dijkstra on a heat-weighted cost, detour cap, multi-stop ordering, best departure time."""
+"""Heat-aware routing: Dijkstra, detour cap, multi-stop ordering, best departure time."""
 from __future__ import annotations
 
 import heapq
@@ -6,7 +6,7 @@ import itertools
 from datetime import datetime, timedelta
 
 from .graph import Graph
-from .heat import (DOSE_THRESHOLD_C, RISK_ADVICE, EdgeState, HeatField, WorkerProfile, risk_level)
+from .heat import DOSE_THRESHOLD_C, RISK_ADVICE, EdgeState, HeatField, WorkerProfile, risk_level
 
 LAMBDAS = [0.0, 0.5, 1, 2, 4, 8, 16, 32]
 
@@ -29,7 +29,6 @@ def dijkstra(g: Graph, src: int, cost) -> tuple[dict[int, float], dict[int, tupl
 
 
 def path_to(prev, src: int, dst: int) -> list[tuple[int, int]]:
-    """List of (node_from, edge_id) steps from src to dst, empty if unreachable or src == dst."""
     steps: list[tuple[int, int]] = []
     cur = dst
     while cur != src:
@@ -47,7 +46,6 @@ def make_cost(states: dict[int, EdgeState], lam: float, m: float):
 
 
 def evaluate(g: Graph, steps, start_node: int, field: HeatField, depart: datetime, prof: WorkerProfile) -> dict:
-    """Walk the path, advancing the clock, and accumulate length, time, heat dose and geometry."""
     t = depart
     coords = [g.coords[start_node]]
     dist = secs = dose = peak = sun_m = shade_m = 0.0
@@ -62,13 +60,13 @@ def evaluate(g: Graph, steps, start_node: int, field: HeatField, depart: datetim
         teff = st.teff + prof.offset_c
         dose += max(0.0, teff - DOSE_THRESHOLD_C) * dt / 60
         peak = max(peak, teff)
-        sun_m += e.length * st.sun
+        sun_m  += e.length * st.sun
         shade_m += e.length * (1 - st.sun)
         dist += e.length
         secs += dt
         coords.append(g.coords[nxt])
-        segments.append({"from": list(g.coords[node]), "to": list(g.coords[nxt]), "sun": st.sun,
-                         "teff": round(teff, 1), "name": e.name, "length": round(e.length, 1)})
+        segments.append({"from": list(g.coords[node]), "to": list(g.coords[nxt]),
+                         "sun": st.sun, "teff": round(teff, 1), "name": e.name, "length": round(e.length, 1)})
         t += timedelta(seconds=dt)
         node = nxt
     level = risk_level(peak, dose)
@@ -81,7 +79,6 @@ def evaluate(g: Graph, steps, start_node: int, field: HeatField, depart: datetim
 
 
 def rest_stops(g: Graph, segments: list[dict], total_dose: float, every: float = 60.0) -> list[dict]:
-    """Suggest a shade break each time another `every` units of dose accumulate, at the shadiest nearby point."""
     stops, acc, next_mark = [], 0.0, every
     for i, s in enumerate(segments):
         acc += max(0.0, s["teff"] - DOSE_THRESHOLD_C) * s["length"] / 1.2 / 60
@@ -101,7 +98,6 @@ def plan_leg(g: Graph, field: HeatField, a: int, b: int, depart: datetime, prof:
     fast_steps = path_to(p0, a, b)
     fast = evaluate(g, fast_steps, a, field, depart, prof)
     cap = fast["distance_m"] * (1 + prof.max_detour)
-
     best, best_lam = fast, 0.0
     for lam in LAMBDAS[1:]:
         _, p = dijkstra(g, a, make_cost(states, lam * prof.comfort, m))
@@ -112,9 +108,8 @@ def plan_leg(g: Graph, field: HeatField, a: int, b: int, depart: datetime, prof:
     return {"fastest": fast, "coolest": best, "lambda": best_lam}
 
 
-def order_stops(g: Graph, field: HeatField, nodes: list[int], depart: datetime, prof: WorkerProfile,
-                round_trip: bool = False) -> list[int]:
-    """Best visiting order (first stop fixed) by heat-weighted cost; exhaustive search up to 7 stops."""
+def order_stops(g: Graph, field: HeatField, nodes: list[int], depart: datetime,
+                prof: WorkerProfile, round_trip: bool = False) -> list[int]:
     if len(nodes) <= 2 or len(nodes) > 7:
         return list(range(len(nodes)))
     states, _, m = field.at(depart)
@@ -145,7 +140,6 @@ def plan_trip(g: Graph, field: HeatField, stops: list[tuple[float, float]], depa
     for a, b in zip(seq, seq[1:]):
         if a == b:
             continue
-        # both plans advance their own clock so later legs see the right sun position
         leg_f = plan_leg(g, field, a, b, t_fast, prof)["fastest"]
         leg_c = plan_leg(g, field, a, b, t_cool, prof)
         fast_legs.append(leg_f)
@@ -161,7 +155,7 @@ def _merge(legs: list[dict]) -> dict:
     dist = sum(l["distance_m"] for l in legs)
     dose = sum(l["heat_dose"] for l in legs)
     peak = max(l["peak_teff_c"] for l in legs)
-    sun = sum(l["sun_exposed_pct"] * l["distance_m"] for l in legs) / dist if dist else 0
+    sun  = sum(l["sun_exposed_pct"] * l["distance_m"] for l in legs) / dist if dist else 0
     level = risk_level(peak, dose)
     coords = []
     for l in legs:
@@ -169,14 +163,15 @@ def _merge(legs: list[dict]) -> dict:
     return {
         "distance_m": dist, "duration_min": round(sum(l["duration_min"] for l in legs), 1),
         "heat_dose": round(dose, 1), "peak_teff_c": peak, "sun_exposed_pct": round(sun), "risk": level,
-        "advice": RISK_ADVICE[level], "coords": coords, "segments": [s for l in legs for s in l["segments"]],
-        "rest_stops": [r for l in legs for r in l["rest_stops"]][:4], "legs": len(legs),
-        "arrival": legs[-1]["arrival"],
+        "advice": RISK_ADVICE[level], "coords": coords,
+        "segments": [s for l in legs for s in l["segments"]],
+        "rest_stops": [r for l in legs for r in l["rest_stops"]][:4],
+        "legs": len(legs), "arrival": legs[-1]["arrival"],
     }
 
 
-def best_departure(g: Graph, field: HeatField, stops, day_start: datetime, hours: int, prof: WorkerProfile) -> list[dict]:
-    """Coolest-route heat dose for each half hour in a window, so a worker can pick when to go."""
+def best_departure(g: Graph, field: HeatField, stops, day_start: datetime,
+                   hours: int, prof: WorkerProfile) -> list[dict]:
     out = []
     for k in range(hours * 2):
         t = day_start + timedelta(minutes=30 * k)

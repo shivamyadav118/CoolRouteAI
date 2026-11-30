@@ -38,6 +38,6 @@ def solar_position(lat: float, lon: float, when: datetime) -> tuple[float, float
     cos_az = (math.sin(decl) - math.sin(phi) * cos_zenith) / (math.cos(phi) * sin_z)
     cos_az = max(-1.0, min(1.0, cos_az))
     azimuth = math.degrees(math.acos(cos_az))
-    if hour_angle > 0:  # afternoon: sun is in the west
+    if hour_angle > 0:
         azimuth = 360 - azimuth
     return elevation, azimuth
